@@ -396,7 +396,8 @@ function renderFin(){
   // Despesa total da(s) obra(s) — sem os demais filtros (período, categoria, busca...). O saldo usa a total.
   const _obrasOrc=_finFiltros.obra!==null?DB.obras.filter(o=>_finFiltros.obra.has(String(o.id))):DB.obras;
   const idsOrc=new Set(_obrasOrc.map(o=>String(o.id)));
-  const lansTot=DB.lancs.filter(l=>l.tipo==='Despesa'&&(_finFiltros.obra===null||idsOrc.has(String(l.obraId))));
+  // Até a data final filtrada (se houver): o que foi gasto depois não entra no total daquele momento
+  const lansTot=DB.lancs.filter(l=>l.tipo==='Despesa'&&(_finFiltros.obra===null||idsOrc.has(String(l.obraId)))&&(!_finFiltros.dataFim||(_dataISO(l.data)&&_dataISO(l.data)<=_finFiltros.dataFim)));
   const depTot=lansTot.reduce((a,l)=>a+Number(l.valor||0),0);
   const orc=_obrasOrc.reduce((a,o)=>a+Number(o.orc||0),0);
   const saldoOrc=orc-depTot;
@@ -407,7 +408,7 @@ function renderFin(){
     return (a?fmtDt(a):'início')+' a '+(b?fmtDt(b):'hoje');})();
   const _fkAct=(v)=>_finFiltros.tipo!==null&&_finFiltros.tipo.size===1&&_finFiltros.tipo.has(v)?'outline:2px solid var(--primary);outline-offset:-2px;border-radius:10px':'';
   document.getElementById('fin-kpis').innerHTML=`
-    <div class="kpi"><div class="kl"><svg class=ot-i><use href=#i-receipt></use></svg> Despesa total</div><div class="kv" style="color:var(--red)">${fmtR(depTot)}</div><div class="kd neu">${lansTot.length} lançamentos · desde o início</div></div>
+    <div class="kpi"><div class="kl"><svg class=ot-i><use href=#i-receipt></use></svg> Despesa total</div><div class="kv" style="color:var(--red)">${fmtR(depTot)}</div><div class="kd neu">${lansTot.length} lançamentos · ${_finFiltros.dataFim?'até '+fmtDt(_finFiltros.dataFim):'desde o início'}</div></div>
     <div class="kpi" onclick="finFiltroKpi('Despesa')" style="cursor:pointer;${_fkAct('Despesa')}${filtrando?';border-color:var(--ot-brand)':''}"><div class="kl"><svg class=ot-i><use href=#i-filter></use></svg> Despesa filtrada</div><div class="kv" style="color:${filtrando?'var(--red)':'var(--txt3)'}">${fmtR(dep)}</div><div class="kd ${filtrando?'dn':'neu'}">${nDepFilt} lançamentos · ${escHtml(descFiltro)}</div></div>
     <div class="kpi"><div class="kl"><svg class=ot-i><use href=#i-clipboard-list></use></svg> Orçamento</div><div class="kv">${fmtR(orc)}</div><div class="kd neu">${orc>0?Math.round(depTot/orc*100)+'% utilizado (despesa total)':'não informado'}</div></div>
     <div class="kpi"><div class="kl"><svg class=ot-i><use href=#i-scale></use></svg> Saldo Orçamentário</div><div class="kv" style="color:${saldoOrc>=0?'var(--green)':'var(--red)'}">${fmtR(saldoOrc)}</div><div class="kd ${saldoOrc>=0?'up':'dn'}">${saldoOrc>=0?'Dentro do orçado':'Acima do orçado'} · sobre a total</div></div>`;

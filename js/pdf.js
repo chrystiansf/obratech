@@ -849,10 +849,11 @@ function _pdfGraficoMensal(doc, y, o) {
   const MESES = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
   const porMes = {};
   o.lans.forEach(l => { const d = _dataISO(l.data); if (!d) return; const k = d.slice(0,7); porMes[k] = (porMes[k] || 0) + Number(l.valor || 0); });
-  let chaves = Object.keys(porMes).sort();
+  const corte = (o.fim || '').slice(0,7);                       // fim do período filtrado: nada depois dele
+  let chaves = Object.keys(porMes).sort().filter(k => !corte || k <= corte);
   if (!chaves.length) return y;
-  // meses contínuos (mês sem gasto aparece zerado), até o fim do período do relatório se for depois
-  const ultimo = [chaves[chaves.length-1], (o.fim || '').slice(0,7)].sort().pop();
+  // meses contínuos (mês sem gasto aparece zerado) até o fim do período do relatório
+  const ultimo = corte || chaves[chaves.length-1];
   const meses = []; let [a, m] = chaves[0].split('-').map(Number);
   while (true) { const k = a + '-' + String(m).padStart(2,'0'); meses.push([k, porMes[k] || 0]); if (k >= ultimo || meses.length > 120) break; m++; if (m > 12) { m = 1; a++; } }
   const rotulo = k => MESES[+k.slice(5,7)-1] + '/' + k.slice(2,4);
@@ -937,8 +938,10 @@ async function exportFinPDF() {
 
   // Com filtro de datas: o acumulado (desde o início da obra) usa as mesmas obras, sem o período
   const temPeriodo = !!(_finFiltros.dataIni || _finFiltros.dataFim);
+  // ... e só até o fim do período: um relatório de novembro não inclui gastos de dezembro
   const lansGeral = temPeriodo
-    ? DB.lancs.filter(l => l.tipo === 'Despesa' && (!idsObra.length || idsObra.includes(String(l.obraId))))
+    ? DB.lancs.filter(l => l.tipo === 'Despesa' && (!idsObra.length || idsObra.includes(String(l.obraId)))
+        && (!_finFiltros.dataFim || (_dataISO(l.data) && _dataISO(l.data) <= _finFiltros.dataFim)))
     : lans;
   const depGeral = lansGeral.reduce((a,l) => a+Number(l.valor||0), 0);
   const datasGeral = lansGeral.map(l => _dataISO(l.data)).filter(Boolean).sort();
@@ -969,7 +972,7 @@ async function exportFinPDF() {
   _pdfSans(doc, 'normal'); doc.setFontSize(7.5); doc.setTextColor(...PX.gray);
   if (temPeriodo) {
     doc.text('Período do relatório: ' + periodo + '   ·   ' + nDep + ' lançamento' + (nDep > 1 ? 's' : ''), W - M - 4, y + 5.6, { align: 'right' });
-    doc.text('Acumulado desde ' + (datasGeral[0] ? fmtDt(datasGeral[0]) : 'o início') + '   ·   ' + lansGeral.length + ' lançamentos', W - M - 4, y + 10, { align: 'right' });
+    doc.text('Acumulado de ' + (datasGeral[0] ? fmtDt(datasGeral[0]) : 'o início') + ' a ' + fmtDt(_finFiltros.dataFim || datasGeral[datasGeral.length-1] || hojeISO()) + '   ·   ' + lansGeral.length + ' lançamentos', W - M - 4, y + 10, { align: 'right' });
   } else if (periodo) {
     doc.text('Período: ' + periodo + '   ·   ' + nDep + ' lançamento' + (nDep > 1 ? 's' : ''), W - M - 4, y + 8, { align: 'right' });
   }
@@ -982,7 +985,7 @@ async function exportFinPDF() {
   const pctOrc = orc > 0 ? ' · ' + (depGeral/orc*100).toFixed(1).replace('.', ',') + '% do orçamento' : '';
   if (temPeriodo) {
     const cw = (CW - 6) / 4, ch = 24, gap = 2;
-    pKpi(doc, M, y, cw, ch, 'Despesa Geral (acumulada)', fmtR(depGeral), 'desde o início da obra');
+    pKpi(doc, M, y, cw, ch, 'Despesa Geral (acumulada)', fmtR(depGeral), _finFiltros.dataFim ? 'do início até ' + fmtDt(_finFiltros.dataFim) : 'desde o início da obra');
     pKpi(doc, M+(cw+gap), y, cw, ch, 'Despesa do Período', fmtR(dep), nDep + ' lançamentos');
     pKpi(doc, M+2*(cw+gap), y, cw, ch, 'Orçamento Geral', fmtR(orc), orc>0 ? 'previsto' : 'não informado');
     pKpi(doc, M+3*(cw+gap), y, cw, ch, 'Saldo Orçamentário', fmtR(saldoOrc), saldoOrc>=0 ? 'sobre a despesa geral' : 'acima do orçado');
