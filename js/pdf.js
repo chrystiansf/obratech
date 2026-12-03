@@ -844,6 +844,83 @@ function exportFinXLS() {
   toast('📊', 'Planilha financeira exportada (' + lans.length + ' lancamentos)!');
 }
 
+// Gráfico de barras do gasto de cada mês da obra + linha do acumulado em % do orçamento + quadro-resumo
+function _pdfGraficoMensal(doc, y, o) {
+  const MESES = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+  const porMes = {};
+  o.lans.forEach(l => { const d = _dataISO(l.data); if (!d) return; const k = d.slice(0,7); porMes[k] = (porMes[k] || 0) + Number(l.valor || 0); });
+  let chaves = Object.keys(porMes).sort();
+  if (!chaves.length) return y;
+  // meses contínuos (mês sem gasto aparece zerado), até o fim do período do relatório se for depois
+  const ultimo = [chaves[chaves.length-1], (o.fim || '').slice(0,7)].sort().pop();
+  const meses = []; let [a, m] = chaves[0].split('-').map(Number);
+  while (true) { const k = a + '-' + String(m).padStart(2,'0'); meses.push([k, porMes[k] || 0]); if (k >= ultimo || meses.length > 120) break; m++; if (m > 12) { m = 1; a++; } }
+  const rotulo = k => MESES[+k.slice(5,7)-1] + '/' + k.slice(2,4);
+  const noPeriodo = k => o.ini && k >= o.ini.slice(0,7) && k <= (o.fim || o.ini).slice(0,7);
+
+  const W = doc.internal.pageSize.getWidth(), M = o.M, CW = o.CW;
+  const ALT = 132;                                   // seção + gráfico + legenda + resumo
+  if (y + ALT > 278) { doc.addPage(); y = pHdr(doc, o.TIT, o.SUB) + 6; }
+  y = pSec(doc, y, 'Gasto Mensal da Obra');
+
+  const temOrc = o.orc > 0;
+  const gx = M + 16, gy = y + 10, gw = CW - (temOrc ? 30 : 18), gh = 76;
+  const maior = Math.max(...meses.map(x => x[1]), 1);
+  const nice = v => { const p = Math.pow(10, Math.floor(Math.log10(v))); for (const f of [1,1.2,1.5,2,2.5,3,4,5,6,8,10]) if (f*p >= v) return f*p; return 10*p; };
+  const topo = nice(maior * 1.18);
+  const milhar = v => v >= 1000 ? 'R$ ' + (v/1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil' : 'R$ ' + Math.round(v);
+  doc.setDrawColor(230,232,236); doc.setLineWidth(0.2); _pdfSans(doc,'normal'); doc.setFontSize(6.5); doc.setTextColor(...PX.gray);
+  for (let i = 0; i <= 4; i++) { const yy = gy + gh - gh*i/4; doc.line(gx, yy, gx+gw, yy); doc.text(milhar(topo*i/4), gx - 2, yy + 1, { align: 'right' }); }
+
+  const n = meses.length, slot = gw / n, bw = slot * (n > 12 ? 0.7 : 0.56);
+  const COR = corEmpresa().map(c => Math.round(c + (255 - c) * 0.15)), LAR = [238, 90, 36];
+  const fVal = n <= 8 ? 7 : n <= 12 ? 6 : n <= 18 ? 5 : 4.2, fMes = n <= 12 ? 7.5 : n <= 18 ? 6 : 5;
+  const totalAc = meses.reduce((s, x) => s + x[1], 0);
+  const pAc = totalAc / o.orc * 100;
+  const pmax = temOrc ? (pAc <= 20 ? 20 : Math.ceil(pAc / 20) * 20) : 0;   // múltiplo de 20: eixo com 0/25/50/75/100% da escala em números redondos
+  let ac = 0; const pts = [], rots = [];
+  meses.forEach(([k, v], i) => {
+    const x = gx + slot*i + (slot - bw)/2, h = gh * v / topo, yy = gy + gh - h, dst = noPeriodo(k);
+    if (h > 0) { doc.setFillColor(...(dst ? LAR : COR)); doc.roundedRect(x, yy, bw, h, Math.min(1, h/2), Math.min(1, h/2), 'F'); if (h > 1.5) doc.rect(x, yy + 1.5, bw, h - 1.5, 'F'); }
+    // Com muitos meses o valor vai resumido ("96 mil") para não encostar no vizinho
+    if (v > 0) rots.push([n > 12 ? Math.round(v/1000).toLocaleString('pt-BR') + ' mil' : (v >= 100000 && n > 8 ? milhar(v).replace('R$ ', '') : fmtR(v).replace(',00', '')), x + bw/2, yy - 2, dst]);
+    _pdfSans(doc, dst ? 'bold' : 'normal'); doc.setFontSize(fMes); doc.setTextColor(...(dst ? LAR : PX.gray));
+    doc.text(rotulo(k).toUpperCase(), x + bw/2, gy + gh + 5, { align: 'center' });
+    ac += v; if (temOrc) pts.push([x + bw/2, gy + gh - gh * Math.min(1, ac / o.orc * 100 / pmax)]);
+  });
+  if (temOrc) {
+    _pdfSans(doc,'normal'); doc.setFontSize(6.5); doc.setTextColor(...PX.gray);
+    for (let i = 0; i <= 4; i++) { const yy = gy + gh - gh*i/4; doc.text(Math.round(pmax*i/4) + '%', gx + gw + 2, yy + 1); }
+    doc.setDrawColor(...PX.gray); doc.setLineWidth(0.5); doc.setLineDashPattern([1.2, 1], 0);
+    for (let i = 1; i < pts.length; i++) doc.line(pts[i-1][0], pts[i-1][1], pts[i][0], pts[i][1]);
+    doc.setLineDashPattern([], 0);
+    pts.forEach(([x, yy]) => { doc.setFillColor(255,255,255); doc.circle(x, yy, n > 18 ? 0.7 : 1.1, 'F'); doc.setDrawColor(...PX.gray); doc.circle(x, yy, n > 18 ? 0.7 : 1.1, 'S'); });
+  }
+  // valores sobre as barras, com fundo branco (por cima da linha)
+  rots.forEach(([t, x, yy, dst]) => { _pdfSans(doc,'bold'); doc.setFontSize(fVal); const tw = doc.getTextWidth(t) + 2.4;
+    doc.setFillColor(255,255,255); doc.roundedRect(x - tw/2, yy - fVal*0.42, tw, fVal*0.55, 0.6, 0.6, 'F'); doc.setTextColor(...(dst ? LAR : PX.ink)); doc.text(t, x, yy, { align: 'center' }); });
+
+  // legenda
+  const ly = gy + gh + 12; let lx = gx;
+  const leg = (cor, txt, linha) => { if (linha) { doc.setDrawColor(...cor); doc.setLineWidth(0.5); doc.setLineDashPattern([1.2,1],0); doc.line(lx, ly-1, lx+6, ly-1); doc.setLineDashPattern([],0); lx += 8; }
+    else { doc.setFillColor(...cor); doc.rect(lx, ly-3, 3.5, 3.5, 'F'); lx += 5.5; }
+    _pdfSans(doc,'normal'); doc.setFontSize(7); doc.setTextColor(...PX.gray); doc.text(txt, lx, ly); lx += doc.getTextWidth(txt) + 8; };
+  leg(COR, 'Gasto no mês');
+  if (o.ini) { const sel = meses.filter(x => noPeriodo(x[0])).map(x => rotulo(x[0])); leg(LAR, (sel.length > 1 ? 'Período deste relatório (' + sel[0] + ' a ' + sel[sel.length-1] + ')' : 'Mês deste relatório (' + (sel[0] || '') + ')')); }
+  if (temOrc) leg(PX.gray, 'Acumulado em % do orçamento (eixo à direita)', true);
+
+  // quadro-resumo
+  const comGasto = meses.filter(x => x[1] > 0);
+  const maiorM = comGasto.reduce((a, x) => x[1] > a[1] ? x : a, comGasto[0]), menorM = comGasto.reduce((a, x) => x[1] < a[1] ? x : a, comGasto[0]);
+  doc.autoTable({ ...o.tab, startY: ly + 7,
+    head: [['MÉDIA MENSAL', 'MAIOR MÊS', 'MENOR MÊS', 'ACUMULADO'].concat(temOrc ? ['% DO ORÇAMENTO'] : [])],
+    body: [[fmtR(totalAc / n), rotulo(maiorM[0]) + ' · ' + fmtR(maiorM[1]), rotulo(menorM[0]) + ' · ' + fmtR(menorM[1]), fmtR(totalAc)].concat(temOrc ? [(totalAc / o.orc * 100).toFixed(1).replace('.', ',') + '%'] : [])],
+    didParseCell: d => { d.cell.styles.halign = 'center'; }
+  });
+  doc.setTextColor(...PX.ink); doc.setLineWidth(0.2);
+  return doc.lastAutoTable.finalY + 8;
+}
+
 async function exportFinPDF() {
   // Período filtrado: lançamentos detalhados e formas de pagamento
   const lans = _finLancsFiltrados().filter(l => l.tipo === 'Despesa');
@@ -1019,8 +1096,12 @@ async function exportFinPDF() {
         const rot = f + ' ' + (v.v / dep * 100).toFixed(0) + '%'; doc.text(rot, lx + 4.5, y + 9.4); lx += doc.getTextWidth(rot) + 11;
       });
       doc.setTextColor(...PX.ink);
+      y += 16;
     }
   }
+
+  // ── Gasto mensal da obra (todos os meses, desde o início) com o mês do relatório em destaque
+  y = _pdfGraficoMensal(doc, y + 4, { lans: lansGeral, orc, ini: temPeriodo ? ini : '', fim: temPeriodo ? fim : '', TIT, SUB, FS, M, CW, tab });
 
   pFtr(doc);
   const hoje = hojeISO().split('-').reverse().join('-');
