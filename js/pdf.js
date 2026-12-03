@@ -966,7 +966,8 @@ async function exportFinPDF() {
   const ordenados = lans.slice().sort((a,b) => _dataISO(a.data).localeCompare(_dataISO(b.data)) || String(a.desc||'').localeCompare(String(b.desc||''), 'pt-BR'));
   doc.autoTable({ ...tab, startY: y,
     head: [['DATA', 'DESCRIÇÃO', 'CATEGORIA', 'FORNECEDOR', 'PAGAMENTO', 'VALOR (R$)']],
-    body: ordenados.map(l => [fmtDt(l.data), l.desc||'—', l.cat||'—', l.forn||'—', l.forma||'—', fmtR(Number(l.valor||0))]),
+    // Textos dos lançamentos em maiúsculas (padrão do relatório)
+    body: ordenados.map(l => [fmtDt(l.data), String(l.desc||'—').toUpperCase(), String(l.cat||'—').toUpperCase(), String(l.forn||'—').toUpperCase(), String(l.forma||'—').toUpperCase(), fmtR(Number(l.valor||0))]),
     foot: [[{ content: 'TOTAL', colSpan: 5, styles: { halign: 'right' } }, { content: fmtR(dep), styles: { halign: 'center' } }]],
     footStyles: { ...totRow(), font: FS, fontSize: 8, cellPadding: { top: 2.6, bottom: 2.6, left: 3, right: 3 } },
     showFoot: 'lastPage',
@@ -975,7 +976,7 @@ async function exportFinPDF() {
       1: { },                                              // descrição: largura que sobrar, quebra só entre palavras
       2: { },
       3: { },
-      4: { cellWidth: 30, halign: 'center' },
+      4: { cellWidth: 36, halign: 'center' },              // "CARTÃO DE CRÉDITO" numa linha
       5: { cellWidth: 30, fontStyle: 'bold' }
     },
     didParseCell: d => { zebra(d); if (d.section !== 'foot') centra([0,4,5])(d); },
