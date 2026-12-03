@@ -845,6 +845,7 @@ function exportFinXLS() {
 }
 
 async function exportFinPDF() {
+  // Período filtrado: lançamentos detalhados e formas de pagamento
   const lans = _finLancsFiltrados().filter(l => l.tipo === 'Despesa');
   if (!lans.length) { toast('⚠️', 'Nenhum lançamento nos filtros atuais!'); return; }
 
@@ -852,18 +853,31 @@ async function exportFinPDF() {
   const nDep = lans.length;
 
   // Obra(s) do relatório: vai para o cabeçalho (sem coluna "Obra" na tabela)
-  const idsObra = [...new Set(lans.map(l => String(l.obraId||'')))].filter(Boolean);
+  const idsObra = _finFiltros.obra ? [..._finFiltros.obra].map(String) : [...new Set(lans.map(l => String(l.obraId||'')))].filter(Boolean);
   const obrasRel = idsObra.map(id => DB.obras.find(o => String(o.id) === id)).filter(Boolean);
   const umaObra = obrasRel.length === 1 ? obrasRel[0] : null;
   const nomeObras = umaObra ? umaObra.nome : (obrasRel.length ? obrasRel.length + ' obras' : 'Todas as obras');
+
+  // Com filtro de datas: o acumulado (desde o início da obra) usa as mesmas obras, sem o período
+  const temPeriodo = !!(_finFiltros.dataIni || _finFiltros.dataFim);
+  const lansGeral = temPeriodo
+    ? DB.lancs.filter(l => l.tipo === 'Despesa' && (!idsObra.length || idsObra.includes(String(l.obraId))))
+    : lans;
+  const depGeral = lansGeral.reduce((a,l) => a+Number(l.valor||0), 0);
+  const datasGeral = lansGeral.map(l => _dataISO(l.data)).filter(Boolean).sort();
   const datas = lans.map(l => _dataISO(l.data)).filter(Boolean).sort();
-  const periodo = datas.length ? fmtDt(datas[0]) + ' a ' + fmtDt(datas[datas.length-1]) : '';
+  const ini = _finFiltros.dataIni || datas[0] || '', fim = _finFiltros.dataFim || datas[datas.length-1] || '';
+  // "Novembro/2026" quando o período é um mês inteiro
+  const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+  const mesInteiro = (() => { if (!ini || !fim || ini.slice(0,7) !== fim.slice(0,7) || ini.slice(8) !== '01') return '';
+    const [a, m] = ini.split('-').map(Number); return new Date(a, m, 0).getDate() === Number(fim.slice(8)) ? MESES[m-1] + '/' + a : ''; })();
+  const periodo = mesInteiro || (ini ? fmtDt(ini) + ' a ' + fmtDt(fim) : '');
 
   const doc = new jsPDF();
   await _pdfUsarFontesMarca(doc);
   const FS = doc.__fonte ? 'Manrope' : 'helvetica';
   const TIT = 'DRE Financeiro';
-  const SUB = 'Obra: ' + nomeObras + (periodo ? '  -  ' + periodo : '');
+  const SUB = 'Obra: ' + nomeObras + (periodo ? '  -  ' + (temPeriodo ? 'Período: ' : '') + periodo : '');
   let y = pHdr(doc, TIT, SUB) + 2;
 
   // Faixa com a obra, bem visível abaixo do cabeçalho
@@ -875,46 +889,78 @@ async function exportFinPDF() {
   doc.text(umaObra ? 'OBRA' : 'OBRAS', M + 6, y + 5);
   _pdfTitulo(doc); doc.setFontSize(12); doc.setTextColor(...PX.ink);
   doc.text(umaObra ? umaObra.nome.toUpperCase() : obrasRel.map(o => o.nome).join(', ').toUpperCase().substring(0, 90) || 'TODAS AS OBRAS', M + 6, y + 10.5);
-  if (periodo) { _pdfSans(doc, 'normal'); doc.setFontSize(7.5); doc.setTextColor(...PX.gray); doc.text('Período: ' + periodo + '   ·   ' + nDep + ' lançamento' + (nDep > 1 ? 's' : ''), W - M - 4, y + 8, { align: 'right' }); }
+  _pdfSans(doc, 'normal'); doc.setFontSize(7.5); doc.setTextColor(...PX.gray);
+  if (temPeriodo) {
+    doc.text('Período do relatório: ' + periodo + '   ·   ' + nDep + ' lançamento' + (nDep > 1 ? 's' : ''), W - M - 4, y + 5.6, { align: 'right' });
+    doc.text('Acumulado desde ' + (datasGeral[0] ? fmtDt(datasGeral[0]) : 'o início') + '   ·   ' + lansGeral.length + ' lançamentos', W - M - 4, y + 10, { align: 'right' });
+  } else if (periodo) {
+    doc.text('Período: ' + periodo + '   ·   ' + nDep + ' lançamento' + (nDep > 1 ? 's' : ''), W - M - 4, y + 8, { align: 'right' });
+  }
   y += 19;
 
-  // ── 3 indicadores
-  const cw = (CW - 4) / 3, ch = 24, gap = 2;
-  pKpi(doc, M, y, cw, ch, 'Total de Despesas', fmtR(dep), nDep + ' lançamentos');
+  // ── Indicadores: despesa geral (acumulada) e do período; orçamento e saldo sobre a despesa geral
   const obraFiltro = umaObra || (_finFiltros.obra ? DB.obras.find(o=>_finFiltros.obra.has(String(o.id))) : null);
   const orc = obraFiltro ? Number(obraFiltro.orc||0) : obrasRel.reduce((a,o)=>a+Number(o.orc||0),0);
-  const saldoOrc = orc - dep;
-  pKpi(doc, M+cw+gap, y, cw, ch, 'Orçamento', fmtR(orc), orc>0 ? 'previsto' : 'não informado');
-  pKpi(doc, M+2*(cw+gap), y, cw, ch, 'Saldo Orçamentário', fmtR(saldoOrc), saldoOrc>=0 ? 'Dentro do orçado' : 'Acima do orçado');
-  y += ch + 8;
+  const saldoOrc = orc - depGeral;
+  const pctOrc = orc > 0 ? ' · ' + (depGeral/orc*100).toFixed(1).replace('.', ',') + '% do orçamento' : '';
+  if (temPeriodo) {
+    const cw = (CW - 6) / 4, ch = 24, gap = 2;
+    pKpi(doc, M, y, cw, ch, 'Despesa Geral (acumulada)', fmtR(depGeral), 'desde o início da obra');
+    pKpi(doc, M+(cw+gap), y, cw, ch, 'Despesa do Período', fmtR(dep), nDep + ' lançamentos');
+    pKpi(doc, M+2*(cw+gap), y, cw, ch, 'Orçamento Geral', fmtR(orc), orc>0 ? 'previsto' : 'não informado');
+    pKpi(doc, M+3*(cw+gap), y, cw, ch, 'Saldo Orçamentário', fmtR(saldoOrc), saldoOrc>=0 ? 'sobre a despesa geral' : 'acima do orçado');
+  } else {
+    const cw = (CW - 4) / 3, ch = 24, gap = 2;
+    pKpi(doc, M, y, cw, ch, 'Total de Despesas', fmtR(dep), nDep + ' lançamentos');
+    pKpi(doc, M+cw+gap, y, cw, ch, 'Orçamento', fmtR(orc), orc>0 ? 'previsto' : 'não informado');
+    pKpi(doc, M+2*(cw+gap), y, cw, ch, 'Saldo Orçamentário', fmtR(saldoOrc), saldoOrc>=0 ? 'Dentro do orçado' : 'Acima do orçado');
+  }
+  y += 24 + (pctOrc && temPeriodo ? 4 : 8);
+  if (pctOrc && temPeriodo) { _pdfSans(doc, 'normal'); doc.setFontSize(7); doc.setTextColor(...PX.gray); doc.text('Executado até agora: ' + fmtR(depGeral) + pctOrc.replace(' · ', ' (') + ')', M, y + 1); y += 8; }
 
   const tab = { theme: 'plain', styles: { font: FS, overflow: 'linebreak' }, headStyles: hStyle(),
     bodyStyles: { ...bStyle(), lineColor: [235, 237, 240], lineWidth: 0.15, cellPadding: { top: 2.6, bottom: 2.6, left: 3, right: 3 }, valign: 'middle' },
     margin: { left: M, right: M, top: 40 }, tableWidth: CW, rowPageBreak: 'avoid' };   // linha nunca se divide entre páginas
   const zebra = d => { if (d.section === 'body' && d.row.index % 2 === 0) d.cell.styles.fillColor = [250, 251, 253]; };
+  const pct = (v, t) => t > 0 ? (v/t*100).toFixed(2).replace('.', ',') + '%' : '0,00%';
 
-  // ── Resumo por categoria
-  y = pSec(doc, y, 'Resumo por Categoria');
+  // ── Resumo por categoria: no período e acumulado (geral)
+  y = pSec(doc, y, temPeriodo ? 'Resumo por Categoria — Período e Acumulado' : 'Resumo por Categoria');
   const m2Obra = obraFiltro ? Number(obraFiltro.m2||0) : obrasRel.reduce((a,o)=>a+Number(o.m2||0),0);
-  const catsData = [...new Set(lans.map(l => l.cat||'Sem Categoria'))].map(cat => {
-    const d2 = lans.filter(l => (l.cat||'Sem Categoria')===cat).reduce((a,l)=>a+Number(l.valor||0),0);
-    return { cat, d2, custoM2: m2Obra>0 ? d2/m2Obra : 0 };
-  }).sort((a,b) => b.d2 - a.d2);
-  doc.autoTable({ ...tab, startY: y,
-    head: [['CATEGORIA', 'VALOR (R$)', 'R$/M²', '% DO TOTAL']],
-    body: [
-      ...catsData.map(c => [c.cat, fmtR(c.d2), m2Obra>0 ? fmtR(c.custoM2) : '—', dep>0 ? (c.d2/dep*100).toFixed(2).replace('.', ',')+'%' : '0,00%']),
-      ['TOTAL GERAL', fmtR(dep), m2Obra>0 ? fmtR(dep/m2Obra) : '—', '100,00%']
-    ],
-    columnStyles: { 0: {}, 1: { cellWidth: 'wrap', halign: 'right', fontStyle: 'bold' }, 2: { cellWidth: 'wrap', halign: 'right' }, 3: { cellWidth: 'wrap', halign: 'center' } },
-    didParseCell: d => { zebra(d); if (d.section === 'body' && d.row.index === catsData.length) { d.cell.styles.fillColor = corEmpresa(); d.cell.styles.textColor = [255,255,255]; d.cell.styles.fontStyle = 'bold'; } },
-    didDrawPage: d => { if (d.pageNumber > 1 && d.cursor) {} }
-  });
+  const soma = (lista, cat) => lista.filter(l => (l.cat||'Sem Categoria')===cat).reduce((a,l)=>a+Number(l.valor||0),0);
+  const catsData = [...new Set(lansGeral.map(l => l.cat||'Sem Categoria'))].map(cat => ({ cat, per: soma(lans, cat), ger: soma(lansGeral, cat) }))
+    .sort((a,b) => b.ger - a.ger);
+  const totStyle = d => { d.cell.styles.fillColor = corEmpresa(); d.cell.styles.textColor = [255,255,255]; d.cell.styles.fontStyle = 'bold'; };
+  if (temPeriodo) {
+    doc.autoTable({ ...tab, startY: y,
+      head: [[{ content: 'CATEGORIA', rowSpan: 2, styles: { valign: 'middle' } }, { content: 'NO PERÍODO' + (mesInteiro ? ' (' + mesInteiro.toUpperCase() + ')' : ''), colSpan: 2, styles: { halign: 'center', valign: 'middle' } }, { content: 'ACUMULADO (GERAL)', colSpan: 3, styles: { halign: 'center', valign: 'middle' } }],
+             ['VALOR (R$)', '%', 'VALOR (R$)', 'R$/M²', '%']],
+      body: [
+        ...catsData.map(c => [c.cat, c.per ? fmtR(c.per) : '—', c.per ? pct(c.per, dep) : '—', fmtR(c.ger), m2Obra>0 ? fmtR(c.ger/m2Obra) : '—', pct(c.ger, depGeral)]),
+        ['TOTAL', fmtR(dep), '100,00%', fmtR(depGeral), m2Obra>0 ? fmtR(depGeral/m2Obra) : '—', '100,00%']
+      ],
+      columnStyles: { 0: {}, 1: { cellWidth: 30, halign: 'right', fontStyle: 'bold' }, 2: { cellWidth: 18, halign: 'center' }, 3: { cellWidth: 32, halign: 'right', fontStyle: 'bold' }, 4: { cellWidth: 24, halign: 'right' }, 5: { cellWidth: 18, halign: 'center' } },
+      didParseCell: d => { zebra(d);
+        if (d.section === 'body' && d.row.index === catsData.length) totStyle(d);
+        else if (d.section === 'body' && d.column.index <= 2 && d.column.index >= 1) d.cell.styles.fillColor = d.row.index % 2 === 0 ? [244, 246, 248] : [248, 249, 251];
+        if (d.section === 'body' && d.column.index === 3) d.cell.styles.lineWidth = { left: 0.5, top: 0.15, bottom: 0.15, right: 0.15 }; }
+    });
+  } else {
+    doc.autoTable({ ...tab, startY: y,
+      head: [['CATEGORIA', 'VALOR (R$)', 'R$/M²', '% DO TOTAL']],
+      body: [
+        ...catsData.map(c => [c.cat, fmtR(c.ger), m2Obra>0 ? fmtR(c.ger/m2Obra) : '—', pct(c.ger, depGeral)]),
+        ['TOTAL GERAL', fmtR(depGeral), m2Obra>0 ? fmtR(depGeral/m2Obra) : '—', '100,00%']
+      ],
+      columnStyles: { 0: {}, 1: { cellWidth: 'wrap', halign: 'right', fontStyle: 'bold' }, 2: { cellWidth: 'wrap', halign: 'right' }, 3: { cellWidth: 'wrap', halign: 'center' } },
+      didParseCell: d => { zebra(d); if (d.section === 'body' && d.row.index === catsData.length) totStyle(d); }
+    });
+  }
   y = doc.lastAutoTable.finalY + 9;
 
   // ── Lançamentos detalhados: do mais antigo para o mais recente, sem cortar textos
   if (y > 230) { doc.addPage(); y = pHdr(doc, TIT, SUB) + 6; }
-  y = pSec(doc, y, 'Lançamentos Detalhados');
+  y = pSec(doc, y, temPeriodo ? 'Lançamentos Detalhados — ' + periodo : 'Lançamentos Detalhados');
   const ordenados = lans.slice().sort((a,b) => _dataISO(a.data).localeCompare(_dataISO(b.data)) || String(a.desc||'').localeCompare(String(b.desc||''), 'pt-BR'));
   doc.autoTable({ ...tab, startY: y,
     head: [['DATA', 'DESCRIÇÃO', 'CATEGORIA', 'FORNECEDOR', 'PAGAMENTO', 'VALOR (R$)']],
@@ -941,7 +987,7 @@ async function exportFinPDF() {
   const formas = Object.entries(porForma).sort((a, b) => (a[0] === 'Não informado') - (b[0] === 'Não informado') || b[1].v - a[1].v);
   if (formas.length) {
     if (y + 22 + formas.length * 9 > 275) { doc.addPage(); y = pHdr(doc, TIT, SUB) + 6; }
-    y = pSec(doc, y, 'Resumo por Forma de Pagamento');
+    y = pSec(doc, y, temPeriodo ? 'Resumo por Forma de Pagamento — ' + periodo : 'Resumo por Forma de Pagamento');
     doc.autoTable({ ...tab, startY: y,
       head: [['FORMA DE PAGAMENTO', 'LANÇAMENTOS', 'VALOR (R$)', '% DO TOTAL']],
       body: [
