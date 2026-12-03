@@ -922,6 +922,8 @@ async function exportFinPDF() {
     bodyStyles: { ...bStyle(), lineColor: [235, 237, 240], lineWidth: 0.15, cellPadding: { top: 2.6, bottom: 2.6, left: 3, right: 3 }, valign: 'middle' },
     margin: { left: M, right: M, top: 40 }, tableWidth: CW, rowPageBreak: 'avoid' };   // linha nunca se divide entre páginas
   const zebra = d => { if (d.section === 'body' && d.row.index % 2 === 0) d.cell.styles.fillColor = [250, 251, 253]; };
+  // Colunas de valores: título e números centralizados na mesma linha vertical
+  const centra = (cols) => d => { if (cols.includes(d.column.index) && d.cell.colSpan === 1) d.cell.styles.halign = 'center'; };
   const pct = (v, t) => t > 0 ? (v/t*100).toFixed(2).replace('.', ',') + '%' : '0,00%';
 
   // ── Resumo por categoria: no período e acumulado (geral)
@@ -939,8 +941,8 @@ async function exportFinPDF() {
         ...catsData.map(c => [c.cat, c.per ? fmtR(c.per) : '—', c.per ? pct(c.per, dep) : '—', fmtR(c.ger), m2Obra>0 ? fmtR(c.ger/m2Obra) : '—', pct(c.ger, depGeral)]),
         ['TOTAL', fmtR(dep), '100,00%', fmtR(depGeral), m2Obra>0 ? fmtR(depGeral/m2Obra) : '—', '100,00%']
       ],
-      columnStyles: { 0: {}, 1: { cellWidth: 30, halign: 'right', fontStyle: 'bold' }, 2: { cellWidth: 18, halign: 'center' }, 3: { cellWidth: 32, halign: 'right', fontStyle: 'bold' }, 4: { cellWidth: 24, halign: 'right' }, 5: { cellWidth: 18, halign: 'center' } },
-      didParseCell: d => { zebra(d);
+      columnStyles: { 0: {}, 1: { cellWidth: 30, fontStyle: 'bold' }, 2: { cellWidth: 18 }, 3: { cellWidth: 32, fontStyle: 'bold' }, 4: { cellWidth: 24 }, 5: { cellWidth: 18 } },
+      didParseCell: d => { zebra(d); if (d.section !== 'head' || d.row.index === 1) centra([1,2,3,4,5])(d);
         if (d.section === 'body' && d.row.index === catsData.length) totStyle(d);
         else if (d.section === 'body' && d.column.index <= 2 && d.column.index >= 1) d.cell.styles.fillColor = d.row.index % 2 === 0 ? [244, 246, 248] : [248, 249, 251];
         if (d.section === 'body' && d.column.index === 3) d.cell.styles.lineWidth = { left: 0.5, top: 0.15, bottom: 0.15, right: 0.15 }; }
@@ -952,8 +954,8 @@ async function exportFinPDF() {
         ...catsData.map(c => [c.cat, fmtR(c.ger), m2Obra>0 ? fmtR(c.ger/m2Obra) : '—', pct(c.ger, depGeral)]),
         ['TOTAL GERAL', fmtR(depGeral), m2Obra>0 ? fmtR(depGeral/m2Obra) : '—', '100,00%']
       ],
-      columnStyles: { 0: {}, 1: { cellWidth: 'wrap', halign: 'right', fontStyle: 'bold' }, 2: { cellWidth: 'wrap', halign: 'right' }, 3: { cellWidth: 'wrap', halign: 'center' } },
-      didParseCell: d => { zebra(d); if (d.section === 'body' && d.row.index === catsData.length) totStyle(d); }
+      columnStyles: { 0: {}, 1: { cellWidth: 40, fontStyle: 'bold' }, 2: { cellWidth: 32 }, 3: { cellWidth: 30 } },
+      didParseCell: d => { zebra(d); centra([1,2,3])(d); if (d.section === 'body' && d.row.index === catsData.length) totStyle(d); }
     });
   }
   y = doc.lastAutoTable.finalY + 9;
@@ -965,7 +967,7 @@ async function exportFinPDF() {
   doc.autoTable({ ...tab, startY: y,
     head: [['DATA', 'DESCRIÇÃO', 'CATEGORIA', 'FORNECEDOR', 'PAGAMENTO', 'VALOR (R$)']],
     body: ordenados.map(l => [fmtDt(l.data), l.desc||'—', l.cat||'—', l.forn||'—', l.forma||'—', fmtR(Number(l.valor||0))]),
-    foot: [[{ content: 'TOTAL', colSpan: 5, styles: { halign: 'right' } }, { content: fmtR(dep), styles: { halign: 'right' } }]],
+    foot: [[{ content: 'TOTAL', colSpan: 5, styles: { halign: 'right' } }, { content: fmtR(dep), styles: { halign: 'center' } }]],
     footStyles: { ...totRow(), font: FS, fontSize: 8, cellPadding: { top: 2.6, bottom: 2.6, left: 3, right: 3 } },
     showFoot: 'lastPage',
     columnStyles: {
@@ -974,9 +976,9 @@ async function exportFinPDF() {
       2: { },
       3: { },
       4: { cellWidth: 30, halign: 'center' },
-      5: { cellWidth: 30, halign: 'right', fontStyle: 'bold' }
+      5: { cellWidth: 30, fontStyle: 'bold' }
     },
-    didParseCell: zebra,
+    didParseCell: d => { zebra(d); if (d.section !== 'foot') centra([0,4,5])(d); },
     didDrawPage: d => { if (d.pageNumber > 1) pHdr(doc, TIT, SUB); }
   });
   y = doc.lastAutoTable.finalY + 10;
@@ -994,8 +996,8 @@ async function exportFinPDF() {
         ...formas.map(([f, x]) => [f, String(x.n), fmtR(x.v), dep > 0 ? (x.v / dep * 100).toFixed(2).replace('.', ',') + '%' : '0,00%']),
         ['TOTAL', String(nDep), fmtR(dep), '100,00%']
       ],
-      columnStyles: { 0: { fontStyle: 'bold' }, 1: { cellWidth: 32, halign: 'center' }, 2: { cellWidth: 45, halign: 'right', fontStyle: 'bold' }, 3: { cellWidth: 32, halign: 'center' } },
-      didParseCell: d => { zebra(d);
+      columnStyles: { 0: { fontStyle: 'bold' }, 1: { cellWidth: 32 }, 2: { cellWidth: 45, fontStyle: 'bold' }, 3: { cellWidth: 32 } },
+      didParseCell: d => { zebra(d); centra([1,2,3])(d);
         if (d.section === 'body' && d.row.index === formas.length) { d.cell.styles.fillColor = corEmpresa(); d.cell.styles.textColor = [255,255,255]; d.cell.styles.fontStyle = 'bold'; }
         else if (d.section === 'body' && d.row.raw[0] === 'Não informado') { d.cell.styles.textColor = PX.gray; d.cell.styles.fontStyle = 'italic'; } },
       didDrawPage: d => { if (d.pageNumber > 1) pHdr(doc, TIT, SUB); }
