@@ -392,17 +392,25 @@ function renderFin(){
   const _finBuscaValor=(window._finBuscaValorInput||'').replace(/[^\d.,]/g,'').trim();
   const lans=DB.lancs.filter(_finPassa);
   const dep=lans.filter(l=>l.tipo==='Despesa').reduce((a,l)=>a+Number(l.valor),0);
-  // Orçamento das obras no filtro (ou todas)
+  const nDepFilt=lans.filter(l=>l.tipo==='Despesa').length;
+  // Despesa total da(s) obra(s) — sem os demais filtros (período, categoria, busca...). O saldo usa a total.
   const _obrasOrc=_finFiltros.obra!==null?DB.obras.filter(o=>_finFiltros.obra.has(String(o.id))):DB.obras;
+  const idsOrc=new Set(_obrasOrc.map(o=>String(o.id)));
+  const lansTot=DB.lancs.filter(l=>l.tipo==='Despesa'&&(_finFiltros.obra===null||idsOrc.has(String(l.obraId))));
+  const depTot=lansTot.reduce((a,l)=>a+Number(l.valor||0),0);
   const orc=_obrasOrc.reduce((a,o)=>a+Number(o.orc||0),0);
-  const saldoOrc=orc-dep;
+  const saldoOrc=orc-depTot;
+  const filtrando=Object.entries(_finFiltros).some(([k,v])=>k==='obra'?false:(k==='dataIni'||k==='dataFim'?v!=='':v!==null))||!!_finBuscaDesc||!!_finBuscaValor;
+  const descFiltro=(()=>{const a=_finFiltros.dataIni,b=_finFiltros.dataFim;if(!a&&!b)return filtrando?'com os filtros atuais':'sem filtros (igual à total)';
+    const M=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+    if(a&&b&&a.slice(0,7)===b.slice(0,7)&&a.slice(8)==='01'&&new Date(+a.slice(0,4),+a.slice(5,7),0).getDate()===+b.slice(8))return M[+a.slice(5,7)-1]+'/'+a.slice(0,4);
+    return (a?fmtDt(a):'início')+' a '+(b?fmtDt(b):'hoje');})();
   const _fkAct=(v)=>_finFiltros.tipo!==null&&_finFiltros.tipo.size===1&&_finFiltros.tipo.has(v)?'outline:2px solid var(--primary);outline-offset:-2px;border-radius:10px':'';
-  const _fkAll=_finFiltros.tipo===null?'outline:2px solid var(--primary);outline-offset:-2px;border-radius:10px':'';
   document.getElementById('fin-kpis').innerHTML=`
-    <div class="kpi" onclick="finFiltroKpi('Despesa')" style="cursor:pointer;${_fkAct('Despesa')}"><div class="kl"><svg class=ot-i><use href=#i-receipt></use></svg> Despesas</div><div class="kv" style="color:var(--red)">${fmtR(dep)}</div><div class="kd dn">${lans.filter(l=>l.tipo==='Despesa').length} lançamentos</div></div>
-    <div class="kpi"><div class="kl"><svg class=ot-i><use href=#i-clipboard-list></use></svg> Orçamento</div><div class="kv">${fmtR(orc)}</div><div class="kd neu">${orc>0?Math.round(dep/orc*100)+'% utilizado':'não informado'}</div></div>
-    <div class="kpi"><div class="kl"><svg class=ot-i><use href=#i-scale></use></svg> Saldo Orçamentário</div><div class="kv" style="color:${saldoOrc>=0?'var(--green)':'var(--red)'}">${fmtR(saldoOrc)}</div><div class="kd ${saldoOrc>=0?'up':'dn'}">${saldoOrc>=0?'Dentro do orçado':'Acima do orçado'}</div></div>
-    <div class="kpi" onclick="finFiltroKpi('')" style="cursor:pointer;${_fkAll}"><div class="kl"><svg class=ot-i><use href=#i-chart-column></use></svg> Total</div><div class="kv">${lans.length}</div><div class="kd neu">Lançamentos</div></div>`;
+    <div class="kpi"><div class="kl"><svg class=ot-i><use href=#i-receipt></use></svg> Despesa total</div><div class="kv" style="color:var(--red)">${fmtR(depTot)}</div><div class="kd neu">${lansTot.length} lançamentos · desde o início</div></div>
+    <div class="kpi" onclick="finFiltroKpi('Despesa')" style="cursor:pointer;${_fkAct('Despesa')}${filtrando?';border-color:var(--ot-brand)':''}"><div class="kl"><svg class=ot-i><use href=#i-filter></use></svg> Despesa filtrada</div><div class="kv" style="color:${filtrando?'var(--red)':'var(--txt3)'}">${fmtR(dep)}</div><div class="kd ${filtrando?'dn':'neu'}">${nDepFilt} lançamentos · ${escHtml(descFiltro)}</div></div>
+    <div class="kpi"><div class="kl"><svg class=ot-i><use href=#i-clipboard-list></use></svg> Orçamento</div><div class="kv">${fmtR(orc)}</div><div class="kd neu">${orc>0?Math.round(depTot/orc*100)+'% utilizado (despesa total)':'não informado'}</div></div>
+    <div class="kpi"><div class="kl"><svg class=ot-i><use href=#i-scale></use></svg> Saldo Orçamentário</div><div class="kv" style="color:${saldoOrc>=0?'var(--green)':'var(--red)'}">${fmtR(saldoOrc)}</div><div class="kd ${saldoOrc>=0?'up':'dn'}">${saldoOrc>=0?'Dentro do orçado':'Acima do orçado'} · sobre a total</div></div>`;
   // Chips de filtros ativos
   const temFiltro=Object.entries(_finFiltros).some(([k,v])=>k==='dataIni'||k==='dataFim'?v!=='':v!==null)||!!_finBuscaDesc||!!_finBuscaValor;
   const limparBtn=document.getElementById('fin-limpar-btn');
